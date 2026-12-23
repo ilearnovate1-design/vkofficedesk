@@ -319,7 +319,7 @@ service cloud.firestore {
 
     // ---- 2. Staff Directory (Non-PII Public Internal Profiles) ----
     match /staffDirectory/{uid} {
-      allow get: if isVerified() && isValidId(uid) && (uid == request.auth.uid || existing().isActive == true || isManagement());
+      allow get: if isVerified() && isValidId(uid) && (uid == request.auth.uid || isManagement() || (resource != null && existing().isActive == true));
       allow list: if isVerified() && (existing().isActive == true || isManagement());
       allow create: if isVerified() && isValidId(uid) && isValidStaffDirectory(incoming()) &&
         incoming().uid == uid &&
@@ -357,7 +357,7 @@ service cloud.firestore {
 
     // ---- 4. Tasks & Updates ----
     match /tasks/{taskId} {
-      allow get: if isVerified() && isValidId(taskId) && (existing().assigneeId == request.auth.uid || isManagement());
+      allow get: if isVerified() && isValidId(taskId) && (isManagement() || (resource != null && existing().assigneeId == request.auth.uid));
       allow list: if isVerified() && (existing().assigneeId == request.auth.uid || isManagement());
       allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
         isManagement() &&
@@ -419,7 +419,11 @@ service cloud.firestore {
     }
 
     match /attendance/{recordId} {
-      allow get: if isVerified() && isValidId(recordId) && (existing().staffId == request.auth.uid || isManagement());
+      allow get: if isVerified() && isValidId(recordId) && (
+        isManagement() ||
+        (resource != null && existing().staffId == request.auth.uid) ||
+        (resource == null && recordId.size() == request.auth.uid.size() + 11 && recordId[0:request.auth.uid.size()] == request.auth.uid && recordId[request.auth.uid.size():request.auth.uid.size() + 1] == '_')
+      );
       allow list: if isVerified() && (existing().staffId == request.auth.uid || isManagement());
       allow create: if isVerified() && isValidId(recordId) && isValidAttendance(incoming()) &&
         incoming().createdAt == request.time &&
@@ -450,7 +454,7 @@ service cloud.firestore {
 
     // ---- 6. Weekly Reports ----
     match /weeklyReports/{reportId} {
-      allow get: if isVerified() && isValidId(reportId) && (existing().staffId == request.auth.uid || isManagement());
+      allow get: if isVerified() && isValidId(reportId) && (isManagement() || (resource != null && existing().staffId == request.auth.uid));
       allow list: if isVerified() && (existing().staffId == request.auth.uid || isManagement());
       allow create: if isVerified() && isValidId(reportId) && isValidWeeklyReport(incoming()) &&
         incoming().createdAt == request.time &&

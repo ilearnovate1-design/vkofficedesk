@@ -282,7 +282,7 @@ export async function createOfficeQrToken(
   const tokenId = generateRandomTokenId();
   const shortCode = generateShortCode();
   const date = todayISO();
-  const expiresAtMs = Date.now() + Math.max(2, Math.min(120, ttlMinutes)) * 60 * 1000;
+  const expiresAtMs = Math.round(Date.now() + Math.max(2, Math.min(120, ttlMinutes)) * 60 * 1000);
   try {
     // Deactivate any previous active tokens for today so old screenshots cannot be reused
     const oldSnap = await getDocs(
@@ -299,7 +299,7 @@ export async function createOfficeQrToken(
       isActive: true,
       label: clampString(label, LIMITS.qrCodeLabel) || 'Main Office Reception',
       createdBy: actor.uid,
-      createdByName: clampString(actor.displayName, LIMITS.displayName),
+      createdByName: clampString(actor.displayName, LIMITS.displayName) || 'Staff',
       createdAt: serverTimestamp(),
     });
     await batch.commit();
@@ -336,7 +336,13 @@ export async function verifyAndRecordQrAttendance(
   let label = 'Office Desk';
 
   if (lookup.tokenId) {
-    const snap = await getDoc(doc(db, 'qrTokens', sanitizeId(lookup.tokenId)));
+    const cleanTokenId = sanitizeId(lookup.tokenId);
+    let snap;
+    try {
+      snap = await getDoc(doc(db, 'qrTokens', cleanTokenId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, `qrTokens/${cleanTokenId}`);
+    }
     if (!snap.exists()) {
       throw new Error('This QR code is not recognized. Ask reception for the current office code.');
     }
@@ -353,10 +359,17 @@ export async function verifyAndRecordQrAttendance(
     verifiedTokenId = snap.id;
     label = (data.label as string) || label;
   } else if (lookup.shortCode) {
-    const normalized = lookup.shortCode.trim().toUpperCase();
-    const snap = await getDocs(
-      query(collection(db, 'qrTokens'), where('shortCode', '==', normalized), where('isActive', '==', true), limit(5)),
-    );
+    const compact = lookup.shortCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const normalized =
+      compact.length === 6 ? `${compact.slice(0, 3)}-${compact.slice(3)}` : lookup.shortCode.trim().toUpperCase();
+    let snap;
+    try {
+      snap = await getDocs(
+        query(collection(db, 'qrTokens'), where('shortCode', '==', normalized), where('isActive', '==', true), limit(5)),
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'qrTokens');
+    }
     const match = snap.docs.find((d) => {
       const data = d.data();
       return data.date === today && typeof data.expiresAtMs === 'number' && data.expiresAtMs >= Date.now();

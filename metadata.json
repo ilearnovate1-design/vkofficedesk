@@ -1,0 +1,6 @@
+{
+  "name": "VK Office Desk",
+  "description": "Lightweight standalone office operations desk for Value Konnect Innovation Hub — managing tasks, attendance, weekly reports, calendar, inventory, and office records.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

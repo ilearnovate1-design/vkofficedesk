@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "StaffRole": {
+      "title": "Staff Role",
+      "description": "Authoritative RBAC role record for an authenticated VK Office Desk user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["Admin", "Management", "Staff"] },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "role", "email", "updatedBy", "updatedAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "Staff Directory Entry",
+      "description": "Non-PII internal staff profile visible to signed-in hub members.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "position": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["Admin", "Management", "Staff"] },
+        "isActive": { "type": "boolean" },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "joinedDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "position", "role", "isActive", "joinedDate", "isSample", "createdAt", "updatedAt"]
+    },
+    "StaffPrivateInfo": {
+      "title": "Staff Private Info",
+      "description": "Isolated PII contact record restricted to the owner, Management, and Admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "emergencyContact": { "type": "string", "maxLength": 160 },
+        "isSample": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "isSample", "updatedAt"]
+    },
+    "Task": {
+      "title": "Task",
+      "description": "Operational task assigned to a staff member.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 1200 },
+        "deliverables": { "type": "string", "maxLength": 600 },
+        "assigneeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "assigneeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High"] },
+        "status": { "type": "string", "enum": ["Pending", "In Progress", "Completed", "Blocked"] },
+        "deadline": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "evidenceName": { "type": "string", "maxLength": 180 },
+        "evidenceUrl": { "type": "string", "maxLength": 1000 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "description", "deliverables", "assigneeId", "assigneeName", "createdBy", "createdByName", "priority", "status", "deadline", "isSample", "createdAt", "updatedAt"]
+    },
+    "TaskUpdate": {
+      "title": "Task Update",
+      "description": "Progress update or comment posted to a task.",
+      "type": "object",
+      "properties": {
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 800 },
+        "statusChange": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["taskId", "authorId", "authorName", "note", "createdAt"]
+    },
+    "QrToken": {
+      "title": "QR Attendance Token",
+      "description": "Short-lived rotating office QR code token verified during staff clock-in and clock-out.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "shortCode": { "type": "string", "minLength": 5, "maxLength": 12 },
+        "expiresAtMs": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["date", "shortCode", "expiresAtMs", "isActive", "label", "createdBy", "createdByName", "createdAt"]
+    },
+    "AttendanceRecord": {
+      "title": "Attendance Record",
+      "description": "Daily staff attendance check-in, check-out, absence, or leave record.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "status": { "type": "string", "enum": ["Present", "Absent", "Leave", "Remote"] },
+        "checkInTime": { "type": "string", "maxLength": 10 },
+        "checkOutTime": { "type": "string", "maxLength": 10 },
+        "verificationMethod": { "type": "string", "enum": ["QR Scan", "Manual", "Admin Correction"] },
+        "qrTokenId": { "type": "string", "maxLength": 128 },
+        "verifiedAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 400 },
+        "correctionReason": { "type": "string", "maxLength": 400 },
+        "correctedBy": { "type": "string", "maxLength": 128 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "date", "status", "isSample", "createdAt", "updatedAt"]
+    },
+    "WeeklyReport": {
+      "title": "Weekly Report",
+      "description": "Short weekly activity report submitted by a staff member.",
+      "type": "object",
+      "properties": {
+        "staffId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "weekStart": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "plannedActivities": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "completedActivities": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "outstandingTasks": { "type": "string", "maxLength": 1000 },
+        "challenges": { "type": "string", "maxLength": 1000 },
+        "nextWeekPriorities": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Submitted", "Reviewed"] },
+        "reviewNote": { "type": "string", "maxLength": 600 },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["staffId", "staffName", "weekStart", "plannedActivities", "completedActivities", "outstandingTasks", "challenges", "nextWeekPriorities", "status", "isSample", "createdAt", "updatedAt"]
+    },
+    "CalendarEvent": {
+      "title": "Calendar Event",
+      "description": "Integrated hub events, meetings, deadlines, and programmes with responsibilities, documents, and completion reports.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "enum": ["Meeting", "Deadline", "Programme", "Office Event"] },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "startTime": { "type": "string", "maxLength": 10 },
+        "endTime": { "type": "string", "maxLength": 10 },
+        "location": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 800 },
+        "reminderMinutes": { "type": "integer" },
+        "accessLevel": { "type": "string", "enum": ["all", "management"] },
+        "status": { "type": "string", "enum": ["Scheduled", "Completed", "Cancelled"] },
+        "assignments": { "type": "array" },
+        "documents": { "type": "array" },
+        "completionReport": { "type": "object" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "date", "reminderMinutes", "accessLevel", "createdBy", "createdByName", "isSample", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "Inventory Item",
+      "description": "Basic office asset register item.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "quantity": { "type": "integer" },
+        "condition": { "type": "string", "enum": ["Good", "Fair", "Needs Repair", "Out of Service"] },
+        "location": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dateRecorded": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "notes": { "type": "string", "maxLength": 800 },
+        "photoUrl": { "type": "string", "maxLength": 1000 },
+        "photoPath": { "type": "string", "maxLength": 400 },
+        "accessLevel": { "type": "string", "enum": ["all"] },
+        "recordedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "quantity", "condition", "location", "dateRecorded", "notes", "accessLevel", "recordedBy", "isSample", "createdAt", "updatedAt"]
+    },
+    "OfficeRecord": {
+      "title": "Office Record",
+      "description": "Office document record or programme readiness checklist.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "Administrative documents",
+            "Receipts and invoices",
+            "Programme documents",
+            "Meeting minutes",
+            "Programme readiness checklists",
+            "Other office records"
+          ]
+        },
+        "description": { "type": "string", "maxLength": 1000 },
+        "recordDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "accessLevel": { "type": "string", "enum": ["all", "management", "admin"] },
+        "fileName": { "type": "string", "maxLength": 180 },
+        "fileUrl": { "type": "string", "maxLength": 1000 },
+        "filePath": { "type": "string", "maxLength": 400 },
+        "fileSize": { "type": "integer" },
+        "checklist": { "type": "object" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "category", "description", "recordDate", "accessLevel", "uploadedBy", "uploadedByName", "isSample", "createdAt", "updatedAt"]
+    },
+    "ActivityEntry": {
+      "title": "Activity Entry",
+      "description": "Recent office activity log entry displayed on the dashboard.",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "section": { "type": "string", "enum": ["tasks", "staff", "calendar", "inventory", "records"] },
+        "targetTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "visibility": { "type": "string", "enum": ["team", "management"] },
+        "isSample": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorId", "actorName", "action", "section", "targetTitle", "visibility", "isSample", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/staffRoles/{uid}": {
+      "schema": { "$ref": "#/entities/StaffRole" },
+      "description": "Authoritative role assignments for RBAC lookups."
+    },
+    "/staffDirectory/{uid}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Non-PII staff directory visible to signed-in hub members."
+    },
+    "/staffPrivate/{uid}": {
+      "schema": { "$ref": "#/entities/StaffPrivateInfo" },
+      "description": "Private contact info isolated to owner, Management, and Admin."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/Task" },
+      "description": "Assigned tasks managed by Admin/Management and updated by assignees."
+    },
+    "/tasks/{taskId}/updates/{updateId}": {
+      "schema": { "$ref": "#/entities/TaskUpdate" },
+      "description": "Progress comments and status update notes on a task."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance records with QR scan verification and Admin-only correction reasons."
+    },
+    "/qrTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/QrToken" },
+      "description": "Rotating short-lived office QR tokens for verified clock-in and clock-out."
+    },
+    "/weeklyReports/{reportId}": {
+      "schema": { "$ref": "#/entities/WeeklyReport" },
+      "description": "Weekly staff reports readable by author, Management, and Admin."
+    },
+    "/calendarEvents/{eventId}": {
+      "schema": { "$ref": "#/entities/CalendarEvent" },
+      "description": "Hub meetings, deadlines, programmes, and office events."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Office asset register items."
+    },
+    "/records/{recordId}": {
+      "schema": { "$ref": "#/entities/OfficeRecord" },
+      "description": "Categorized office documents and programme readiness checklists."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/ActivityEntry" },
+      "description": "Recent operational activity feed."
+    }
+  }
+}

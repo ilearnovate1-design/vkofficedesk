@@ -1,0 +1,548 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Core identity & primitive helpers ----
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateStr(d) {
+      return d is string && d.size() == 10 && d.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() && request.auth.token.email == 'kolawoles445@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/staffRoles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staffRoles/$(request.auth.uid)).data.role == 'Admin'
+      );
+    }
+
+    function isManagement() {
+      return isAdmin() || (
+        isVerified() &&
+        exists(/databases/$(database)/documents/staffRoles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/staffRoles/$(request.auth.uid)).data.role == 'Management'
+      );
+    }
+
+    function isValidRole(r) {
+      return r in ['Admin', 'Management', 'Staff'];
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // ---- Entity validation blueprints (strictly synced with firebase-blueprint.json) ----
+    function isValidStaffRole(data) {
+      return data.keys().hasAll(['uid', 'role', 'email', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'role', 'email', 'updatedBy', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidRole(data.role) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectory(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'position', 'role', 'isActive', 'joinedDate', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'position', 'role', 'isActive', 'avatarUrl', 'joinedDate', 'isSample', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.position is string && data.position.size() >= 1 && data.position.size() <= 100 &&
+        isValidRole(data.role) &&
+        data.isActive is bool &&
+        isValidOptionalString(data, 'avatarUrl', 500) &&
+        isValidDateStr(data.joinedDate) &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffPrivate(data) {
+      return data.keys().hasAll(['uid', 'email', 'phone', 'isSample', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'emergencyContact', 'isSample', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.phone is string && data.phone.size() <= 40 &&
+        isValidOptionalString(data, 'emergencyContact', 160) &&
+        data.isSample is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'createdBy', 'createdByName', 'priority', 'status', 'deadline', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'createdBy', 'createdByName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.description is string && data.description.size() <= 1200 &&
+        data.deliverables is string && data.deliverables.size() <= 600 &&
+        isValidId(data.assigneeId) &&
+        data.assigneeName is string && data.assigneeName.size() >= 1 && data.assigneeName.size() <= 100 &&
+        isValidId(data.createdBy) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+        data.priority in ['Low', 'Medium', 'High'] &&
+        data.status in ['Pending', 'In Progress', 'Completed', 'Blocked'] &&
+        isValidDateStr(data.deadline) &&
+        isValidOptionalString(data, 'evidenceName', 180) &&
+        isValidOptionalString(data, 'evidenceUrl', 1000) &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskUpdate(data, taskId) {
+      return data.keys().hasAll(['taskId', 'authorId', 'authorName', 'note', 'createdAt']) &&
+        data.keys().hasOnly(['taskId', 'authorId', 'authorName', 'note', 'statusChange', 'createdAt']) &&
+        data.taskId == taskId &&
+        isValidId(data.authorId) &&
+        data.authorId == request.auth.uid &&
+        data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100 &&
+        data.note is string && data.note.size() >= 1 && data.note.size() <= 800 &&
+        isValidOptionalString(data, 'statusChange', 40) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQrToken(data) {
+      return data.keys().hasAll(['date', 'shortCode', 'expiresAtMs', 'isActive', 'label', 'createdBy', 'createdByName', 'createdAt']) &&
+        data.keys().hasOnly(['date', 'shortCode', 'expiresAtMs', 'isActive', 'label', 'createdBy', 'createdByName', 'createdAt']) &&
+        isValidDateStr(data.date) &&
+        data.shortCode is string && data.shortCode.size() >= 4 && data.shortCode.size() <= 16 &&
+        data.expiresAtMs is int && data.expiresAtMs > 0 &&
+        data.isActive is bool &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 80 &&
+        isValidId(data.createdBy) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAttendance(data) {
+      return data.keys().hasAll(['staffId', 'staffName', 'date', 'status', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffId', 'staffName', 'date', 'status', 'checkInTime', 'checkOutTime', 'verificationMethod', 'qrTokenId', 'verifiedAt', 'notes', 'correctionReason', 'correctedBy', 'isSample', 'createdAt', 'updatedAt']) &&
+        isValidId(data.staffId) &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+        isValidDateStr(data.date) &&
+        data.status in ['Present', 'Absent', 'Leave', 'Remote'] &&
+        isValidOptionalString(data, 'checkInTime', 10) &&
+        isValidOptionalString(data, 'checkOutTime', 10) &&
+        (!('verificationMethod' in data) || data.verificationMethod in ['QR Scan', 'Manual', 'Admin Correction']) &&
+        isValidOptionalString(data, 'qrTokenId', 128) &&
+        isValidOptionalString(data, 'verifiedAt', 40) &&
+        isValidOptionalString(data, 'notes', 400) &&
+        isValidOptionalString(data, 'correctionReason', 400) &&
+        isValidOptionalString(data, 'correctedBy', 128) &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidWeeklyReport(data) {
+      return data.keys().hasAll(['staffId', 'staffName', 'weekStart', 'plannedActivities', 'completedActivities', 'outstandingTasks', 'challenges', 'nextWeekPriorities', 'status', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['staffId', 'staffName', 'weekStart', 'plannedActivities', 'completedActivities', 'outstandingTasks', 'challenges', 'nextWeekPriorities', 'status', 'reviewNote', 'reviewedBy', 'isSample', 'createdAt', 'updatedAt']) &&
+        isValidId(data.staffId) &&
+        data.staffName is string && data.staffName.size() >= 1 && data.staffName.size() <= 100 &&
+        isValidDateStr(data.weekStart) &&
+        data.plannedActivities is string && data.plannedActivities.size() >= 1 && data.plannedActivities.size() <= 1500 &&
+        data.completedActivities is string && data.completedActivities.size() >= 1 && data.completedActivities.size() <= 1500 &&
+        data.outstandingTasks is string && data.outstandingTasks.size() <= 1000 &&
+        data.challenges is string && data.challenges.size() <= 1000 &&
+        data.nextWeekPriorities is string && data.nextWeekPriorities.size() >= 1 && data.nextWeekPriorities.size() <= 1000 &&
+        data.status in ['Submitted', 'Reviewed'] &&
+        isValidOptionalString(data, 'reviewNote', 600) &&
+        isValidOptionalString(data, 'reviewedBy', 128) &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCompletionReport(r) {
+      return r is map &&
+        r.keys().hasAll(['summary', 'attendanceCount', 'outcomes', 'lessonsLearned', 'submittedBy', 'submittedByName', 'submittedAt']) &&
+        r.keys().hasOnly(['summary', 'attendanceCount', 'outcomes', 'lessonsLearned', 'submittedBy', 'submittedByName', 'submittedAt']) &&
+        r.summary is string && r.summary.size() <= 1500 &&
+        r.attendanceCount is int && r.attendanceCount >= 0 && r.attendanceCount <= 100000 &&
+        r.outcomes is string && r.outcomes.size() <= 1000 &&
+        r.lessonsLearned is string && r.lessonsLearned.size() <= 1000 &&
+        isValidId(r.submittedBy) &&
+        r.submittedByName is string && r.submittedByName.size() >= 1 && r.submittedByName.size() <= 100 &&
+        r.submittedAt is string && r.submittedAt.size() <= 40;
+    }
+
+    function isValidCalendarEvent(data) {
+      return data.keys().hasAll(['title', 'category', 'date', 'reminderMinutes', 'accessLevel', 'createdBy', 'createdByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'date', 'startTime', 'endTime', 'location', 'description', 'reminderMinutes', 'accessLevel', 'status', 'assignments', 'documents', 'completionReport', 'createdBy', 'createdByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.category in ['Meeting', 'Deadline', 'Programme', 'Office Event'] &&
+        isValidDateStr(data.date) &&
+        isValidOptionalString(data, 'startTime', 10) &&
+        isValidOptionalString(data, 'endTime', 10) &&
+        isValidOptionalString(data, 'location', 140) &&
+        isValidOptionalString(data, 'description', 800) &&
+        data.reminderMinutes is int && data.reminderMinutes >= 0 && data.reminderMinutes <= 10080 &&
+        data.accessLevel in ['all', 'management'] &&
+        (!('status' in data) || data.status in ['Scheduled', 'Completed', 'Cancelled']) &&
+        (!('assignments' in data) || (
+          data.assignments is list && data.assignments.size() <= 10 &&
+          (data.assignments.size() == 0 || (
+            data.assignments[0] is map &&
+            data.assignments[0].staffId is string &&
+            data.assignments[0].role is string
+          ))
+        )) &&
+        (!('documents' in data) || (
+          data.documents is list && data.documents.size() <= 10 &&
+          (data.documents.size() == 0 || (
+            data.documents[0] is map &&
+            data.documents[0].name is string &&
+            data.documents[0].url is string
+          ))
+        )) &&
+        (!('completionReport' in data) || isValidCompletionReport(data.completionReport)) &&
+        isValidId(data.createdBy) &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 100 &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll(['name', 'category', 'quantity', 'condition', 'location', 'dateRecorded', 'notes', 'accessLevel', 'recordedBy', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'category', 'quantity', 'condition', 'location', 'dateRecorded', 'notes', 'photoUrl', 'photoPath', 'accessLevel', 'recordedBy', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 80 &&
+        data.quantity is int && data.quantity >= 0 && data.quantity <= 100000 &&
+        data.condition in ['Good', 'Fair', 'Needs Repair', 'Out of Service'] &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 120 &&
+        isValidDateStr(data.dateRecorded) &&
+        data.notes is string && data.notes.size() <= 800 &&
+        isValidOptionalString(data, 'photoUrl', 1000) &&
+        isValidOptionalString(data, 'photoPath', 400) &&
+        data.accessLevel == 'all' &&
+        isValidId(data.recordedBy) &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidChecklist(c) {
+      return c is map &&
+        c.keys().hasAll(['approval', 'budget', 'owner', 'venue', 'materials', 'logistics', 'contingency']) &&
+        c.keys().hasOnly(['approval', 'budget', 'owner', 'venue', 'materials', 'logistics', 'contingency']) &&
+        c.approval is bool && c.budget is bool && c.owner is bool &&
+        c.venue is bool && c.materials is bool && c.logistics is bool && c.contingency is bool;
+    }
+
+    function isValidOfficeRecord(data) {
+      return data.keys().hasAll(['title', 'category', 'description', 'recordDate', 'accessLevel', 'uploadedBy', 'uploadedByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'description', 'recordDate', 'accessLevel', 'fileName', 'fileUrl', 'filePath', 'fileSize', 'checklist', 'uploadedBy', 'uploadedByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.category in [
+          'Administrative documents',
+          'Receipts and invoices',
+          'Programme documents',
+          'Meeting minutes',
+          'Programme readiness checklists',
+          'Other office records'
+        ] &&
+        data.description is string && data.description.size() <= 1000 &&
+        isValidDateStr(data.recordDate) &&
+        data.accessLevel in ['all', 'management', 'admin'] &&
+        isValidOptionalString(data, 'fileName', 180) &&
+        isValidOptionalString(data, 'fileUrl', 1000) &&
+        isValidOptionalString(data, 'filePath', 400) &&
+        (!('fileSize' in data) || (data.fileSize is int && data.fileSize >= 0 && data.fileSize <= 20000000)) &&
+        (!('checklist' in data) || isValidChecklist(data.checklist)) &&
+        isValidId(data.uploadedBy) &&
+        data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 100 &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['actorId', 'actorName', 'action', 'section', 'targetTitle', 'visibility', 'isSample', 'createdAt']) &&
+        data.keys().hasOnly(['actorId', 'actorName', 'action', 'section', 'targetTitle', 'visibility', 'isSample', 'createdAt']) &&
+        isValidId(data.actorId) &&
+        data.actorId == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
+        data.section in ['tasks', 'staff', 'calendar', 'inventory', 'records'] &&
+        data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160 &&
+        data.visibility in ['team', 'management'] &&
+        data.isSample is bool &&
+        data.createdAt is timestamp;
+    }
+
+    // ---- 1. Staff Roles (RBAC Source of Truth) ----
+    match /staffRoles/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (uid == request.auth.uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(uid) && isValidStaffRole(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (uid == request.auth.uid && incoming().updatedBy == request.auth.uid && incoming().role == 'Staff')
+        );
+      allow update: if isVerified() && isValidId(uid) && isValidStaffRole(incoming()) &&
+        isAdmin() &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['role', 'email', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---- 2. Staff Directory (Non-PII Public Internal Profiles) ----
+    match /staffDirectory/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (uid == request.auth.uid || existing().isActive == true || isManagement());
+      allow list: if isVerified() && (existing().isActive == true || isManagement());
+      allow create: if isVerified() && isValidId(uid) && isValidStaffDirectory(incoming()) &&
+        incoming().uid == uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (uid == request.auth.uid && incoming().role == 'Staff' && incoming().isSample == false)
+        );
+      allow update: if isVerified() && isValidId(uid) && isValidStaffDirectory(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'position', 'role', 'isActive', 'avatarUrl', 'joinedDate', 'updatedAt'])) ||
+          (uid == request.auth.uid && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'avatarUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---- 3. Staff Private Info (Isolated PII) ----
+    match /staffPrivate/{uid} {
+      allow get: if isVerified() && isValidId(uid) && (uid == request.auth.uid || isManagement());
+      allow list: if isVerified() && (existing().uid == request.auth.uid || isManagement());
+      allow create: if isVerified() && isValidId(uid) && isValidStaffPrivate(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (uid == request.auth.uid && incoming().isSample == false));
+      allow update: if isVerified() && isValidId(uid) && isValidStaffPrivate(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'emergencyContact', 'updatedAt'])) ||
+          (uid == request.auth.uid && incoming().email == existing().email && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'emergencyContact', 'updatedAt']))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ---- 4. Tasks & Updates ----
+    match /tasks/{taskId} {
+      allow get: if isVerified() && isValidId(taskId) && (existing().assigneeId == request.auth.uid || isManagement());
+      allow list: if isVerified() && (existing().assigneeId == request.auth.uid || isManagement());
+      allow create: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
+        isManagement() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(taskId) && isValidTask(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
+          (existing().status != 'Completed' && isManagement() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
+          (existing().status != 'Completed' && existing().assigneeId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'evidenceName', 'evidenceUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(taskId) && isAdmin();
+
+      match /updates/{updateId} {
+        allow get: if isVerified() && isValidId(taskId) && isValidId(updateId) &&
+          exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+          (isManagement() || get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeId == request.auth.uid);
+        allow list: if isVerified() && isValidId(taskId) &&
+          exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+          (isManagement() || get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeId == request.auth.uid);
+        allow create: if isVerified() && isValidId(taskId) && isValidId(updateId) &&
+          isValidTaskUpdate(incoming(), taskId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/tasks/$(taskId)) &&
+          (isManagement() || get(/databases/$(database)/documents/tasks/$(taskId)).data.assigneeId == request.auth.uid);
+        allow update: if false;
+        allow delete: if isValidId(taskId) && isValidId(updateId) && isAdmin();
+      }
+    }
+
+    // ---- 5. Attendance & Office QR Verification Tokens ----
+    function isValidQrScanFor(data) {
+      return !('verificationMethod' in data) || data.verificationMethod != 'QR Scan' || (
+        ('qrTokenId' in data) &&
+        isValidId(data.qrTokenId) &&
+        exists(/databases/$(database)/documents/qrTokens/$(data.qrTokenId)) &&
+        get(/databases/$(database)/documents/qrTokens/$(data.qrTokenId)).data.isActive == true &&
+        get(/databases/$(database)/documents/qrTokens/$(data.qrTokenId)).data.date == data.date &&
+        get(/databases/$(database)/documents/qrTokens/$(data.qrTokenId)).data.expiresAtMs >= request.time.toMillis()
+      );
+    }
+
+    match /qrTokens/{tokenId} {
+      allow get: if isVerified() && isValidId(tokenId);
+      allow list: if isVerified() && (existing().isActive == true || isManagement());
+      allow create: if isVerified() && isValidId(tokenId) && isValidQrToken(incoming()) &&
+        isManagement() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isVerified() && isValidId(tokenId) && isValidQrToken(incoming()) &&
+        isManagement() &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isActive']);
+      allow delete: if isValidId(tokenId) && isAdmin();
+    }
+
+    match /attendance/{recordId} {
+      allow get: if isVerified() && isValidId(recordId) && (existing().staffId == request.auth.uid || isManagement());
+      allow list: if isVerified() && (existing().staffId == request.auth.uid || isManagement());
+      allow create: if isVerified() && isValidId(recordId) && isValidAttendance(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().staffId == request.auth.uid &&
+            !('correctionReason' in incoming()) &&
+            !('correctedBy' in incoming()) &&
+            (!('verificationMethod' in incoming()) || incoming().verificationMethod != 'Admin Correction') &&
+            isValidQrScanFor(incoming()) &&
+            incoming().isSample == false
+          )
+        );
+      allow update: if isVerified() && isValidId(recordId) && isValidAttendance(incoming()) &&
+        incoming().staffId == existing().staffId &&
+        incoming().date == existing().date &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkInTime', 'checkOutTime', 'verificationMethod', 'qrTokenId', 'verifiedAt', 'notes', 'correctionReason', 'correctedBy', 'updatedAt'])) || (
+            existing().staffId == request.auth.uid &&
+            (!('verificationMethod' in incoming()) || incoming().verificationMethod != 'Admin Correction') &&
+            isValidQrScanFor(incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkInTime', 'checkOutTime', 'verificationMethod', 'qrTokenId', 'verifiedAt', 'notes', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // ---- 6. Weekly Reports ----
+    match /weeklyReports/{reportId} {
+      allow get: if isVerified() && isValidId(reportId) && (existing().staffId == request.auth.uid || isManagement());
+      allow list: if isVerified() && (existing().staffId == request.auth.uid || isManagement());
+      allow create: if isVerified() && isValidId(reportId) && isValidWeeklyReport(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (incoming().staffId == request.auth.uid && incoming().status == 'Submitted' && !('reviewNote' in incoming()) && !('reviewedBy' in incoming()) && incoming().isSample == false)
+        );
+      allow update: if isVerified() && isValidId(reportId) && isValidWeeklyReport(incoming()) &&
+        incoming().staffId == existing().staffId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isManagement() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewNote', 'reviewedBy', 'updatedAt'])) ||
+          (existing().status != 'Reviewed' && existing().staffId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['plannedActivities', 'completedActivities', 'outstandingTasks', 'challenges', 'nextWeekPriorities', 'updatedAt']))
+        );
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // ---- 7. Calendar Events ----
+    match /calendarEvents/{eventId} {
+      allow get: if isVerified() && isValidId(eventId) && (existing().accessLevel == 'all' || isManagement());
+      allow list: if isVerified() && (existing().accessLevel == 'all' || isManagement());
+      allow create: if isVerified() && isValidId(eventId) && isValidCalendarEvent(incoming()) &&
+        isManagement() &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(eventId) && isValidCalendarEvent(incoming()) &&
+        isManagement() &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'startTime', 'endTime', 'location', 'description', 'reminderMinutes', 'accessLevel', 'status', 'assignments', 'documents', 'completionReport', 'updatedAt']);
+      allow delete: if isValidId(eventId) && isManagement();
+    }
+
+    // ---- 8. Inventory ----
+    match /inventory/{itemId} {
+      allow get: if isVerified() && isValidId(itemId) && (existing().accessLevel == 'all' || isManagement());
+      allow list: if isVerified() && (existing().accessLevel == 'all' || isManagement());
+      allow create: if isVerified() && isValidId(itemId) && isValidInventoryItem(incoming()) &&
+        isManagement() &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(itemId) && isValidInventoryItem(incoming()) &&
+        isManagement() &&
+        incoming().recordedBy == existing().recordedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'quantity', 'condition', 'location', 'dateRecorded', 'notes', 'photoUrl', 'photoPath', 'accessLevel', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // ---- 9. Office Records & Readiness Checklists ----
+    match /records/{recordId} {
+      allow get: if isVerified() && isValidId(recordId) && (
+        existing().accessLevel == 'all' ||
+        (existing().accessLevel == 'management' && isManagement()) ||
+        isAdmin()
+      );
+      allow list: if isVerified() && (
+        existing().accessLevel == 'all' ||
+        (existing().accessLevel == 'management' && isManagement()) ||
+        isAdmin()
+      );
+      allow create: if isVerified() && isValidId(recordId) && isValidOfficeRecord(incoming()) &&
+        incoming().uploadedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isManagement() && incoming().accessLevel in ['all', 'management']) ||
+          (incoming().accessLevel == 'all' && incoming().isSample == false)
+        );
+      allow update: if isVerified() && isValidId(recordId) && isValidOfficeRecord(incoming()) &&
+        incoming().uploadedBy == existing().uploadedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'recordDate', 'accessLevel', 'fileName', 'fileUrl', 'filePath', 'fileSize', 'checklist', 'updatedAt'])) ||
+          (isManagement() && existing().accessLevel in ['all', 'management'] && incoming().accessLevel in ['all', 'management'] && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'recordDate', 'accessLevel', 'fileName', 'fileUrl', 'filePath', 'fileSize', 'checklist', 'updatedAt'])) ||
+          (existing().uploadedBy == request.auth.uid && existing().accessLevel == 'all' && incoming().accessLevel == 'all' && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'description', 'recordDate', 'fileName', 'fileUrl', 'filePath', 'fileSize', 'checklist', 'updatedAt']))
+        );
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // ---- 10. Recent Activities ----
+    match /activities/{activityId} {
+      allow get: if isVerified() && isValidId(activityId) && (existing().visibility == 'team' || isManagement());
+      allow list: if isVerified() && (existing().visibility == 'team' || isManagement());
+      allow create: if isVerified() && isValidId(activityId) && isValidActivity(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(activityId) && isAdmin();
+    }
+  }
+}

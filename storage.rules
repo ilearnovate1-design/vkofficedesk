@@ -1,0 +1,13 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{folder}/{entityId}/{fileName} {
+      allow read: if request.auth != null && request.auth.token.email_verified == true
+        && folder in ['evidence', 'inventory', 'records'];
+      allow write: if request.auth != null && request.auth.token.email_verified == true
+        && folder in ['evidence', 'inventory', 'records']
+        && request.resource.size < 10 * 1024 * 1024;
+    }
+  }
+}

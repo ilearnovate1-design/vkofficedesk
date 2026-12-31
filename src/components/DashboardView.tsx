@@ -1,13 +1,16 @@
-import { ArrowRight, BarChart3, Clock, FileUp, Plus } from 'lucide-react';
+import { ArrowRight, BarChart3, Clock, FileUp, Plus, Wallet } from 'lucide-react';
 import type {
   ActivityEntry,
   AttendanceRecord,
   CalendarEvent,
   CurrentUserContext,
+  FinanceCurrency,
+  FinanceEntry,
   NavSection,
   TaskItem,
 } from '../types';
-import { formatFullDate, formatRelativeTime, formatShortDate, isOverdue, todayISO } from '../lib/dateUtils';
+import { formatFullDate, formatRelativeTime, formatShortDate, getPeriodRange, inDateRange, isOverdue, todayISO } from '../lib/dateUtils';
+import { formatMoney, summarizeFinance } from '../lib/financeUtils';
 
 interface DashboardViewProps {
   user: CurrentUserContext;
@@ -15,10 +18,14 @@ interface DashboardViewProps {
   attendance: AttendanceRecord[];
   events: CalendarEvent[];
   activities: ActivityEntry[];
+  financeEntries: FinanceEntry[];
+  accountingCurrency: FinanceCurrency;
   onNavigate: (section: NavSection) => void;
   onQuickCreateTask: () => void;
   onQuickAttendance: () => void;
   onQuickUploadRecord: () => void;
+  onQuickFinance: () => void;
+  onOpenAccounting: () => void;
   onQuickReports: () => void;
   hasSampleRecords: boolean;
   onLoadSampleData?: () => void;
@@ -30,10 +37,14 @@ export function DashboardView({
   attendance,
   events,
   activities,
+  financeEntries,
+  accountingCurrency,
   onNavigate,
   onQuickCreateTask,
   onQuickAttendance,
   onQuickUploadRecord,
+  onQuickFinance,
+  onOpenAccounting,
   onQuickReports,
   hasSampleRecords,
   onLoadSampleData,
@@ -51,11 +62,17 @@ export function DashboardView({
   const myTodayRecord = todayAttendance.find((a) => a.staffId === user.uid);
 
   const upcomingEvents = [...events]
-    .filter((e) => e.date >= today)
+    .filter((e) => e.status !== 'Cancelled' && (e.endDate && e.endDate >= e.date ? e.endDate : e.date) >= today)
     .sort((a, b) => (a.date + (a.startTime || '')).localeCompare(b.date + (b.startTime || '')))
     .slice(0, 5);
 
   const recentActivities = activities.slice(0, 6);
+
+  const monthRange = getPeriodRange('monthly', today);
+  const monthFinance = summarizeFinance(
+    financeEntries.filter((e) => inDateRange(e.date, monthRange.start, monthRange.end)),
+    accountingCurrency,
+  );
 
   return (
     <div className="space-y-6">
@@ -86,6 +103,14 @@ export function DashboardView({
           >
             <Clock className="h-4 w-4 text-amber-600" />
             {myTodayRecord?.checkInTime && !myTodayRecord?.checkOutTime ? 'QR clock out' : 'QR clock in'}
+          </button>
+          <button
+            type="button"
+            onClick={onQuickFinance}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-800 transition-colors hover:bg-gray-50 whitespace-nowrap"
+          >
+            <Wallet className="h-4 w-4 text-blue-600" />
+            {canAssign ? 'Log income / expense' : 'Submit expense'}
           </button>
           <button
             type="button"
@@ -184,6 +209,48 @@ export function DashboardView({
         </button>
       </div>
 
+      {/* Compact Office Accounts Strip (Admin & Management) */}
+      {canAssign && (
+        <section className="flex flex-col gap-4 rounded-xl border border-gray-200 bg-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-baseline gap-x-8 gap-y-2">
+            <div>
+              <p className="text-xs text-gray-500">Income ({monthRange.label})</p>
+              <p className="font-mono text-lg font-semibold text-blue-700 tabular-nums">
+                {formatMoney(monthFinance.income, accountingCurrency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500">Expenses ({monthRange.label})</p>
+              <p className="font-mono text-lg font-semibold text-orange-700 tabular-nums">
+                {formatMoney(monthFinance.expense, accountingCurrency)}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500">Net cashflow</p>
+              <p className={`font-mono text-lg font-semibold tabular-nums ${monthFinance.net >= 0 ? 'text-gray-900' : 'text-orange-700'}`}>
+                {formatMoney(monthFinance.net, accountingCurrency, true)}
+              </p>
+            </div>
+            {monthFinance.pendingCount > 0 && (
+              <div>
+                <p className="text-xs text-amber-800">Pending approval</p>
+                <p className="font-mono text-sm font-semibold text-amber-800 tabular-nums">
+                  {monthFinance.pendingCount} ({formatMoney(monthFinance.pendingAmount, accountingCurrency)})
+                </p>
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onOpenAccounting}
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap"
+          >
+            Open accounts
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </section>
+      )}
+
       {/* Main 2-column operational overview */}
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Today's Attendance & Upcoming Events */}
@@ -263,6 +330,12 @@ export function DashboardView({
                           <p className="truncate text-sm font-medium text-gray-900">{task.title}</p>
                           <p className="mt-0.5 text-xs text-gray-500">
                             {task.assigneeName} · {task.status} · {task.priority} priority
+                            {task.subtasks && task.subtasks.length > 0
+                              ? ` · ${task.subtasks.filter((s) => s.done).length}/${task.subtasks.length} steps`
+                              : ''}
+                            {task.status === 'Blocked' && task.blockedReason
+                              ? ` · ${task.blockedReason}`
+                              : ''}
                             {task.isSample ? ' · Sample' : ''}
                           </p>
                         </div>

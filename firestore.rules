@@ -99,7 +99,7 @@ service cloud.firestore {
 
     function isValidTask(data) {
       return data.keys().hasAll(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'createdBy', 'createdByName', 'priority', 'status', 'deadline', 'isSample', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'createdBy', 'createdByName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'createdBy', 'createdByName', 'priority', 'status', 'deadline', 'category', 'startDate', 'subtasks', 'blockedReason', 'recurrence', 'completedAt', 'estimatedHours', 'evidenceName', 'evidenceUrl', 'isSample', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.description is string && data.description.size() <= 1200 &&
         data.deliverables is string && data.deliverables.size() <= 600 &&
@@ -110,6 +110,22 @@ service cloud.firestore {
         data.priority in ['Low', 'Medium', 'High'] &&
         data.status in ['Pending', 'In Progress', 'Completed', 'Blocked'] &&
         isValidDateStr(data.deadline) &&
+        (!('category' in data) || data.category in ['Operations', 'Administration', 'Programmes', 'Communications', 'Facilities', 'Finance', 'General']) &&
+        (!('startDate' in data) || data.startDate == '' || isValidDateStr(data.startDate)) &&
+        (!('subtasks' in data) || (
+          data.subtasks is list && data.subtasks.size() <= 12 &&
+          (data.subtasks.size() == 0 || (
+            data.subtasks[0] is map &&
+            data.subtasks[0].id is string &&
+            data.subtasks[0].title is string &&
+            data.subtasks[0].title.size() <= 120 &&
+            data.subtasks[0].done is bool
+          ))
+        )) &&
+        isValidOptionalString(data, 'blockedReason', 300) &&
+        (!('recurrence' in data) || data.recurrence in ['None', 'Daily', 'Weekly', 'Monthly']) &&
+        isValidOptionalString(data, 'completedAt', 40) &&
+        (!('estimatedHours' in data) || (data.estimatedHours is number && data.estimatedHours >= 0 && data.estimatedHours <= 500)) &&
         isValidOptionalString(data, 'evidenceName', 180) &&
         isValidOptionalString(data, 'evidenceUrl', 1000) &&
         data.isSample is bool &&
@@ -196,17 +212,31 @@ service cloud.firestore {
 
     function isValidCalendarEvent(data) {
       return data.keys().hasAll(['title', 'category', 'date', 'reminderMinutes', 'accessLevel', 'createdBy', 'createdByName', 'isSample', 'createdAt', 'updatedAt']) &&
-        data.keys().hasOnly(['title', 'category', 'date', 'startTime', 'endTime', 'location', 'description', 'reminderMinutes', 'accessLevel', 'status', 'assignments', 'documents', 'completionReport', 'createdBy', 'createdByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['title', 'category', 'date', 'endDate', 'startTime', 'endTime', 'location', 'meetingLink', 'description', 'reminderMinutes', 'accessLevel', 'status', 'recurrence', 'expectedAttendees', 'eventChecklist', 'assignments', 'documents', 'completionReport', 'createdBy', 'createdByName', 'isSample', 'createdAt', 'updatedAt']) &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
         data.category in ['Meeting', 'Deadline', 'Programme', 'Office Event'] &&
         isValidDateStr(data.date) &&
+        (!('endDate' in data) || data.endDate == '' || isValidDateStr(data.endDate)) &&
         isValidOptionalString(data, 'startTime', 10) &&
         isValidOptionalString(data, 'endTime', 10) &&
         isValidOptionalString(data, 'location', 140) &&
+        isValidOptionalString(data, 'meetingLink', 500) &&
         isValidOptionalString(data, 'description', 800) &&
         data.reminderMinutes is int && data.reminderMinutes >= 0 && data.reminderMinutes <= 10080 &&
         data.accessLevel in ['all', 'management'] &&
         (!('status' in data) || data.status in ['Scheduled', 'Completed', 'Cancelled']) &&
+        (!('recurrence' in data) || data.recurrence in ['None', 'Daily', 'Weekly', 'Monthly']) &&
+        (!('expectedAttendees' in data) || (data.expectedAttendees is int && data.expectedAttendees >= 0 && data.expectedAttendees <= 100000)) &&
+        (!('eventChecklist' in data) || (
+          data.eventChecklist is list && data.eventChecklist.size() <= 12 &&
+          (data.eventChecklist.size() == 0 || (
+            data.eventChecklist[0] is map &&
+            data.eventChecklist[0].id is string &&
+            data.eventChecklist[0].title is string &&
+            data.eventChecklist[0].title.size() <= 120 &&
+            data.eventChecklist[0].done is bool
+          ))
+        )) &&
         (!('assignments' in data) || (
           data.assignments is list && data.assignments.size() <= 10 &&
           (data.assignments.size() == 0 || (
@@ -292,11 +322,48 @@ service cloud.firestore {
         data.actorId == request.auth.uid &&
         data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100 &&
         data.action is string && data.action.size() >= 1 && data.action.size() <= 120 &&
-        data.section in ['tasks', 'staff', 'calendar', 'inventory', 'records'] &&
+        data.section in ['tasks', 'staff', 'calendar', 'inventory', 'records', 'accounting'] &&
         data.targetTitle is string && data.targetTitle.size() >= 1 && data.targetTitle.size() <= 160 &&
         data.visibility in ['team', 'management'] &&
         data.isSample is bool &&
         data.createdAt is timestamp;
+    }
+
+    function isValidFinanceEntry(data) {
+      return data.keys().hasAll(['type', 'date', 'title', 'category', 'amount', 'currency', 'account', 'counterparty', 'reference', 'notes', 'status', 'recordedBy', 'recordedByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['type', 'date', 'title', 'category', 'amount', 'currency', 'account', 'counterparty', 'reference', 'notes', 'status', 'receiptName', 'receiptUrl', 'receiptPath', 'voidReason', 'approvedBy', 'approvedByName', 'recordedBy', 'recordedByName', 'isSample', 'createdAt', 'updatedAt']) &&
+        data.type in ['Income', 'Expense'] &&
+        isValidDateStr(data.date) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 140 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        data.amount is number && data.amount > 0 && data.amount <= 1000000000 &&
+        data.currency in ['NGN', 'USD', 'GBP', 'EUR'] &&
+        data.account in ['Cash / Petty Cash', 'Bank Transfer', 'Card / POS', 'Mobile Money'] &&
+        data.counterparty is string && data.counterparty.size() <= 120 &&
+        data.reference is string && data.reference.size() <= 80 &&
+        data.notes is string && data.notes.size() <= 600 &&
+        data.status in ['Recorded', 'Pending', 'Approved', 'Voided'] &&
+        isValidOptionalString(data, 'receiptName', 180) &&
+        isValidOptionalString(data, 'receiptUrl', 1000) &&
+        isValidOptionalString(data, 'receiptPath', 400) &&
+        isValidOptionalString(data, 'voidReason', 300) &&
+        isValidOptionalString(data, 'approvedBy', 128) &&
+        isValidOptionalString(data, 'approvedByName', 100) &&
+        isValidId(data.recordedBy) &&
+        data.recordedByName is string && data.recordedByName.size() >= 1 && data.recordedByName.size() <= 100 &&
+        data.isSample is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAccountingSettings(data) {
+      return data.keys().hasAll(['defaultCurrency', 'openingCashBalance', 'openingBankBalance', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['defaultCurrency', 'openingCashBalance', 'openingBankBalance', 'updatedBy', 'updatedAt']) &&
+        data.defaultCurrency in ['NGN', 'USD', 'GBP', 'EUR'] &&
+        data.openingCashBalance is number && data.openingCashBalance >= -1000000000 && data.openingCashBalance <= 1000000000 &&
+        data.openingBankBalance is number && data.openingBankBalance >= -1000000000 && data.openingBankBalance <= 1000000000 &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
     }
 
     // ---- 1. Staff Roles (RBAC Source of Truth) ----
@@ -368,9 +435,9 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
-          (existing().status != 'Completed' && isManagement() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
-          (existing().status != 'Completed' && existing().assigneeId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'evidenceName', 'evidenceUrl', 'updatedAt']))
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'category', 'startDate', 'subtasks', 'blockedReason', 'recurrence', 'completedAt', 'estimatedHours', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
+          (existing().status != 'Completed' && isManagement() && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'deliverables', 'assigneeId', 'assigneeName', 'priority', 'status', 'deadline', 'category', 'startDate', 'subtasks', 'blockedReason', 'recurrence', 'completedAt', 'estimatedHours', 'evidenceName', 'evidenceUrl', 'updatedAt'])) ||
+          (existing().status != 'Completed' && existing().assigneeId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'subtasks', 'blockedReason', 'completedAt', 'evidenceName', 'evidenceUrl', 'updatedAt']))
         );
       allow delete: if isValidId(taskId) && isAdmin();
 
@@ -486,7 +553,7 @@ service cloud.firestore {
         incoming().createdBy == existing().createdBy &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'startTime', 'endTime', 'location', 'description', 'reminderMinutes', 'accessLevel', 'status', 'assignments', 'documents', 'completionReport', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'date', 'endDate', 'startTime', 'endTime', 'location', 'meetingLink', 'description', 'reminderMinutes', 'accessLevel', 'status', 'recurrence', 'expectedAttendees', 'eventChecklist', 'assignments', 'documents', 'completionReport', 'updatedAt']);
       allow delete: if isValidId(eventId) && isManagement();
     }
 
@@ -547,6 +614,52 @@ service cloud.firestore {
         incoming().createdAt == request.time;
       allow update: if false;
       allow delete: if isValidId(activityId) && isAdmin();
+    }
+
+    // ---- 11. Accounting Ledger & Settings ----
+    match /financeEntries/{entryId} {
+      allow get: if isVerified() && isValidId(entryId) && (isManagement() || (resource != null && existing().recordedBy == request.auth.uid));
+      allow list: if isVerified() && (isManagement() || existing().recordedBy == request.auth.uid);
+      allow create: if isVerified() && isValidId(entryId) && isValidFinanceEntry(incoming()) &&
+        incoming().recordedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isManagement() || (
+            incoming().status == 'Pending' &&
+            incoming().isSample == false &&
+            !('approvedBy' in incoming()) &&
+            !('approvedByName' in incoming()) &&
+            !('voidReason' in incoming())
+          )
+        );
+      allow update: if isVerified() && isValidId(entryId) && isValidFinanceEntry(incoming()) &&
+        incoming().recordedBy == existing().recordedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().isSample == existing().isSample &&
+        incoming().updatedAt == request.time && (
+          (isManagement() && incoming().diff(existing()).affectedKeys().hasOnly(['type', 'date', 'title', 'category', 'amount', 'currency', 'account', 'counterparty', 'reference', 'notes', 'status', 'receiptName', 'receiptUrl', 'receiptPath', 'voidReason', 'approvedBy', 'approvedByName', 'updatedAt'])) || (
+            existing().status == 'Pending' &&
+            existing().recordedBy == request.auth.uid &&
+            incoming().status == 'Pending' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['type', 'date', 'title', 'category', 'amount', 'currency', 'account', 'counterparty', 'reference', 'notes', 'receiptName', 'receiptUrl', 'receiptPath', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(entryId) && isAdmin();
+    }
+
+    match /settings/{settingId} {
+      allow get: if isVerified() && settingId == 'accounting' && isManagement();
+      allow list: if false;
+      allow create: if isVerified() && settingId == 'accounting' && isAdmin() &&
+        isValidAccountingSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() && settingId == 'accounting' && isAdmin() &&
+        isValidAccountingSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['defaultCurrency', 'openingCashBalance', 'openingBankBalance', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
     }
   }
 }

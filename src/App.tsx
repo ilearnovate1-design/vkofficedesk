@@ -2,16 +2,20 @@ import { useCallback, useEffect, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   collection,
+  doc,
+  getDoc,
   getDocs,
   limit,
   query,
   where,
 } from 'firebase/firestore';
 import {
+  type AccountingSettings,
   type ActivityEntry,
   type AttendanceRecord,
   type CalendarEvent,
   type CurrentUserContext,
+  type FinanceEntry,
   type InventoryItem,
   type NavSection,
   type OfficeRecord,
@@ -61,6 +65,8 @@ function OfficeDeskApp() {
 
   const [taskCreateSignal, setTaskCreateSignal] = useState(0);
   const [recordCreateSignal, setRecordCreateSignal] = useState(0);
+  const [financeCreateSignal, setFinanceCreateSignal] = useState(0);
+  const [recordsInitialTab, setRecordsInitialTab] = useState<'documents' | 'accounting'>('documents');
 
   const [loadingData, setLoadingData] = useState(false);
   const [directory, setDirectory] = useState<StaffDirectoryEntry[]>([]);
@@ -72,6 +78,12 @@ function OfficeDeskApp() {
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
   const [records, setRecords] = useState<OfficeRecord[]>([]);
   const [activities, setActivities] = useState<ActivityEntry[]>([]);
+  const [financeEntries, setFinanceEntries] = useState<FinanceEntry[]>([]);
+  const [accountingSettings, setAccountingSettings] = useState<AccountingSettings>({
+    defaultCurrency: 'NGN',
+    openingCashBalance: 0,
+    openingBankBalance: 0,
+  });
 
   useEffect(() => {
     testConnection();
@@ -193,7 +205,7 @@ function OfficeDeskApp() {
       });
       setActivities(actRows.slice(0, 25));
 
-      // Active Office QR Token (for Admin/Management reception display)
+      // Active Office QR Token & Accounting Settings (Admin/Management)
       if (isMgmt) {
         const qrSnap = await getDocs(
           query(collection(db, 'qrTokens'), where('isActive', '==', true), limit(5)),
@@ -217,7 +229,26 @@ function OfficeDeskApp() {
         } else {
           setActiveQrToken(null);
         }
+
+        const accSnap = await getDoc(doc(db, 'settings', 'accounting'));
+        if (accSnap.exists()) {
+          const acc = accSnap.data();
+          setAccountingSettings({
+            defaultCurrency: (acc.defaultCurrency as AccountingSettings['defaultCurrency']) || 'NGN',
+            openingCashBalance: Number(acc.openingCashBalance) || 0,
+            openingBankBalance: Number(acc.openingBankBalance) || 0,
+          });
+        }
       }
+
+      // Finance Entries (role-scoped: Management sees all, Staff sees own submitted claims)
+      const finQuery = isMgmt
+        ? query(collection(db, 'financeEntries'), limit(200))
+        : query(collection(db, 'financeEntries'), where('recordedBy', '==', ctx.uid), limit(50));
+      const finSnap = await getDocs(finQuery);
+      setFinanceEntries(
+        finSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FinanceEntry, 'id'>) })),
+      );
     } catch (err) {
       try {
         handleFirestoreError(err, OperationType.LIST, 'workspace');
@@ -254,6 +285,8 @@ function OfficeDeskApp() {
     setInventory(sample.inventory);
     setRecords(sample.records);
     setActivities(sample.activities);
+    setFinanceEntries(sample.financeEntries);
+    setAccountingSettings(sample.accountingSettings);
     setUser({
       uid: 'sample_tunde',
       displayName: 'Tunde Adeyemi',
@@ -302,6 +335,7 @@ function OfficeDeskApp() {
       setInventory([]);
       setRecords([]);
       setActivities([]);
+      setFinanceEntries([]);
     } catch (err) {
       showToast(formatFriendlyFirebaseError(err), 'error');
     }
@@ -332,7 +366,8 @@ function OfficeDeskApp() {
   const hasSampleRecords =
     tasks.some((t) => t.isSample) ||
     directory.some((d) => d.isSample) ||
-    records.some((r) => r.isSample);
+    records.some((r) => r.isSample) ||
+    financeEntries.some((f) => f.isSample);
 
   if (!authReady) {
     return (
@@ -362,6 +397,7 @@ function OfficeDeskApp() {
       onSelectSection={(sec) => {
         setActiveSection(sec);
         if (sec === 'staff') setStaffInitialTab('directory');
+        if (sec === 'records') setRecordsInitialTab('documents');
       }}
       user={user}
       onSignOut={handleSignOut}
@@ -389,6 +425,8 @@ function OfficeDeskApp() {
               attendance={attendance}
               events={events}
               activities={activities}
+              financeEntries={financeEntries}
+              accountingCurrency={accountingSettings.defaultCurrency}
               onNavigate={setActiveSection}
               onQuickCreateTask={() => {
                 setActiveSection('tasks');
@@ -399,8 +437,18 @@ function OfficeDeskApp() {
                 setActiveSection('staff');
               }}
               onQuickUploadRecord={() => {
+                setRecordsInitialTab('documents');
                 setActiveSection('records');
                 setRecordCreateSignal((n) => n + 1);
+              }}
+              onQuickFinance={() => {
+                setRecordsInitialTab('accounting');
+                setActiveSection('records');
+                setFinanceCreateSignal((n) => n + 1);
+              }}
+              onOpenAccounting={() => {
+                setRecordsInitialTab('accounting');
+                setActiveSection('records');
               }}
               onQuickReports={() => {
                 setStaffInitialTab('reports');
@@ -434,6 +482,8 @@ function OfficeDeskApp() {
               events={events}
               inventory={inventory}
               records={records}
+              financeEntries={financeEntries}
+              accountingCurrency={accountingSettings.defaultCurrency}
               activeQrToken={activeQrToken}
               onQrTokenChange={setActiveQrToken}
               initialTab={staffInitialTab}
@@ -451,8 +501,15 @@ function OfficeDeskApp() {
             <CalendarView
               user={user}
               events={events}
+              tasks={tasks}
               staff={directory}
               onPreviewMutate={user.isPreviewMode ? setEvents : undefined}
+              onPreviewTaskAdd={
+                user.isPreviewMode
+                  ? (task) => setTasks((prev) => [task, ...prev])
+                  : undefined
+              }
+              onOpenTasks={() => setActiveSection('tasks')}
               onRefresh={refresh}
             />
           )}
@@ -470,8 +527,14 @@ function OfficeDeskApp() {
             <RecordsView
               user={user}
               records={records}
+              financeEntries={financeEntries}
+              accountingSettings={accountingSettings}
+              initialTab={recordsInitialTab}
               openCreateSignal={recordCreateSignal}
+              openFinanceCreateSignal={financeCreateSignal}
+              onAccountingSettingsChange={setAccountingSettings}
               onPreviewMutate={user.isPreviewMode ? setRecords : undefined}
+              onPreviewFinanceMutate={user.isPreviewMode ? setFinanceEntries : undefined}
               onRefresh={refresh}
             />
           )}

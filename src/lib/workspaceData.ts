@@ -21,28 +21,42 @@ import {
   type AccessLevel,
   type AttendanceStatus,
   type CalendarCategory,
+  type CalendarEvent,
   type CurrentUserContext,
   type EventAssignment,
+  type EventChecklistItem,
   type EventCompletionReport,
   type EventDocument,
+  type EventRecurrence,
   type EventStatus,
+  type FinanceAccount,
+  type FinanceCurrency,
+  type FinanceEntryType,
+  type FinanceStatus,
   type InventoryCondition,
   type QrAttendanceToken,
   type ReadinessChecklist,
   type RecordCategory,
+  type TaskCategory,
+  type TaskItem,
   type TaskPriority,
+  type TaskRecurrence,
   type TaskStatus,
+  type TaskSubtask,
   type UserRole,
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { buildSampleDataset } from './sampleData';
 import { currentTimeHHMM, todayISO } from './dateUtils';
 import { generateRandomTokenId, generateShortCode } from './qrUtils';
+import { roundAmount } from './financeUtils';
+import { getNextRecurringDate, sanitizeSubtasks } from './taskUtils';
+import { getNextEventSpan, sanitizeEventChecklist } from './calendarUtils';
 
 export async function logActivity(
   actor: CurrentUserContext,
   action: string,
-  section: 'tasks' | 'staff' | 'calendar' | 'inventory' | 'records',
+  section: 'tasks' | 'staff' | 'calendar' | 'inventory' | 'records' | 'accounting',
   targetTitle: string,
   visibility: 'team' | 'management' = 'team',
 ): Promise<void> {
@@ -152,11 +166,20 @@ export async function createTask(
     assigneeName: string;
     priority: TaskPriority;
     deadline: string;
+    status?: TaskStatus;
+    category?: TaskCategory;
+    startDate?: string;
+    subtasks?: TaskSubtask[];
+    blockedReason?: string;
+    recurrence?: TaskRecurrence;
+    estimatedHours?: number;
   },
 ): Promise<string> {
   const path = 'tasks';
+  const cleanSubtasks = sanitizeSubtasks(input.subtasks);
+  const status: TaskStatus = input.status || 'Pending';
   try {
-    const ref = await addDoc(collection(db, path), {
+    const payload: Record<string, unknown> = {
       title: clampString(input.title, LIMITS.taskTitle),
       description: clampString(input.description, LIMITS.taskDescription),
       deliverables: clampString(input.deliverables, LIMITS.taskDeliverables),
@@ -165,12 +188,22 @@ export async function createTask(
       createdBy: actor.uid,
       createdByName: clampString(actor.displayName, LIMITS.displayName),
       priority: input.priority,
-      status: 'Pending' as TaskStatus,
+      status,
       deadline: input.deadline,
+      category: input.category || 'General',
+      startDate: input.startDate || '',
+      subtasks: cleanSubtasks,
+      blockedReason: status === 'Blocked' ? clampString(input.blockedReason || '', LIMITS.taskBlockedReason) : '',
+      recurrence: input.recurrence || 'None',
+      completedAt: status === 'Completed' ? new Date().toISOString() : '',
       isSample: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (typeof input.estimatedHours === 'number' && Number.isFinite(input.estimatedHours)) {
+      payload.estimatedHours = Math.max(0, Math.min(LIMITS.maxEstimatedHours, Math.round(input.estimatedHours * 10) / 10));
+    }
+    const ref = await addDoc(collection(db, path), payload);
     await logActivity(actor, 'assigned task', 'tasks', input.title, 'team');
     return ref.id;
   } catch (error) {
@@ -183,12 +216,20 @@ export async function updateTaskStatus(
   taskId: string,
   taskTitle: string,
   status: TaskStatus,
-  evidence?: { name: string; url: string },
+  options?: {
+    evidence?: { name: string; url: string };
+    blockedReason?: string;
+  },
 ): Promise<void> {
   const path = `tasks/${taskId}`;
+  const evidence = options?.evidence;
+  const blockedReason = status === 'Blocked' ? clampString(options?.blockedReason || '', LIMITS.taskBlockedReason) : '';
+  const completedAt = status === 'Completed' ? new Date().toISOString() : '';
   try {
     const patch: Record<string, unknown> = {
       status,
+      blockedReason,
+      completedAt,
       updatedAt: serverTimestamp(),
     };
     if (evidence) {
@@ -196,17 +237,41 @@ export async function updateTaskStatus(
       patch.evidenceUrl = clampString(evidence.url, LIMITS.url);
     }
     await updateDoc(doc(db, 'tasks', taskId), patch);
+    let note = `Status updated to ${status}.`;
+    if (status === 'Blocked' && blockedReason) {
+      note = `Marked Blocked: ${blockedReason}`;
+    } else if (evidence) {
+      note = `Status updated to ${status} with evidence attached (${evidence.name}).`;
+    }
     await addDoc(collection(db, 'tasks', taskId, 'updates'), {
       taskId,
       authorId: actor.uid,
       authorName: clampString(actor.displayName, LIMITS.displayName),
-      note: evidence
-        ? `Status updated to ${status} with evidence attached (${evidence.name}).`
-        : `Status updated to ${status}.`,
+      note: clampString(note, LIMITS.taskUpdateNote),
       statusChange: status,
       createdAt: serverTimestamp(),
     });
     await logActivity(actor, `marked task ${status.toLowerCase()}`, 'tasks', taskTitle, 'team');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateTaskSubtasks(
+  actor: CurrentUserContext,
+  taskId: string,
+  taskTitle: string,
+  subtasks: TaskSubtask[],
+): Promise<void> {
+  const path = `tasks/${taskId}`;
+  const cleanSubtasks = sanitizeSubtasks(subtasks);
+  try {
+    await updateDoc(doc(db, 'tasks', taskId), {
+      subtasks: cleanSubtasks,
+      updatedAt: serverTimestamp(),
+    });
+    const done = cleanSubtasks.filter((s) => s.done).length;
+    await logActivity(actor, `updated checklist (${done}/${cleanSubtasks.length})`, 'tasks', taskTitle, 'team');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -224,25 +289,71 @@ export async function updateTaskDetails(
     priority: TaskPriority;
     status: TaskStatus;
     deadline: string;
+    category?: TaskCategory;
+    startDate?: string;
+    subtasks?: TaskSubtask[];
+    blockedReason?: string;
+    recurrence?: TaskRecurrence;
+    estimatedHours?: number;
+    existingCompletedAt?: string;
   },
 ): Promise<void> {
   const path = `tasks/${taskId}`;
+  const patch: Record<string, unknown> = {
+    title: clampString(input.title, LIMITS.taskTitle),
+    description: clampString(input.description, LIMITS.taskDescription),
+    deliverables: clampString(input.deliverables, LIMITS.taskDeliverables),
+    assigneeId: sanitizeId(input.assigneeId),
+    assigneeName: clampString(input.assigneeName, LIMITS.displayName),
+    priority: input.priority,
+    status: input.status,
+    deadline: input.deadline,
+    category: input.category || 'General',
+    startDate: input.startDate || '',
+    subtasks: sanitizeSubtasks(input.subtasks),
+    blockedReason: input.status === 'Blocked' ? clampString(input.blockedReason || '', LIMITS.taskBlockedReason) : '',
+    recurrence: input.recurrence || 'None',
+    completedAt: input.status === 'Completed' ? input.existingCompletedAt || new Date().toISOString() : '',
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof input.estimatedHours === 'number' && Number.isFinite(input.estimatedHours)) {
+    patch.estimatedHours = Math.max(0, Math.min(LIMITS.maxEstimatedHours, Math.round(input.estimatedHours * 10) / 10));
+  }
   try {
-    await updateDoc(doc(db, 'tasks', taskId), {
-      title: clampString(input.title, LIMITS.taskTitle),
-      description: clampString(input.description, LIMITS.taskDescription),
-      deliverables: clampString(input.deliverables, LIMITS.taskDeliverables),
-      assigneeId: sanitizeId(input.assigneeId),
-      assigneeName: clampString(input.assigneeName, LIMITS.displayName),
-      priority: input.priority,
-      status: input.status,
-      deadline: input.deadline,
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'tasks', taskId), patch);
     await logActivity(actor, 'updated task', 'tasks', input.title, 'team');
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function cloneNextRecurringTask(
+  actor: CurrentUserContext,
+  task: TaskItem,
+): Promise<string | null> {
+  if (!task.recurrence || task.recurrence === 'None') return null;
+  const nextDeadline = getNextRecurringDate(task.deadline, task.recurrence);
+  const nextStart = task.startDate ? getNextRecurringDate(task.startDate, task.recurrence) : '';
+  const resetSubtasks = (task.subtasks || []).map((s, idx) => ({
+    id: sanitizeId(`${s.id}_${Date.now()}_${idx}`).slice(0, 64),
+    title: s.title,
+    done: false,
+  }));
+  return createTask(actor, {
+    title: task.title,
+    description: task.description,
+    deliverables: task.deliverables,
+    assigneeId: task.assigneeId,
+    assigneeName: task.assigneeName,
+    priority: task.priority,
+    deadline: nextDeadline,
+    status: 'Pending',
+    category: task.category || 'General',
+    startDate: nextStart,
+    subtasks: resetSubtasks,
+    recurrence: task.recurrence,
+    estimatedHours: task.estimatedHours,
+  });
 }
 
 export async function addTaskComment(
@@ -693,17 +804,22 @@ export async function saveCalendarEvent(
     title: string;
     category: CalendarCategory;
     date: string;
+    endDate?: string;
     startTime: string;
     endTime: string;
     location: string;
+    meetingLink?: string;
     description: string;
     reminderMinutes: number;
     accessLevel: 'all' | 'management';
     status?: EventStatus;
+    recurrence?: EventRecurrence;
+    expectedAttendees?: number;
+    eventChecklist?: EventChecklistItem[];
     assignments?: EventAssignment[];
     documents?: EventDocument[];
   },
-): Promise<void> {
+): Promise<string | void> {
   const cleanAssignments = (input.assignments || [])
     .slice(0, LIMITS.maxEventAssignments)
     .map((a) => ({
@@ -724,24 +840,33 @@ export async function saveCalendarEvent(
     title: clampString(input.title, LIMITS.eventTitle),
     category: input.category,
     date: input.date,
+    endDate: input.endDate && input.endDate >= input.date ? input.endDate : '',
     startTime: clampString(input.startTime, 10),
     endTime: clampString(input.endTime, 10),
     location: clampString(input.location, LIMITS.location),
+    meetingLink: clampString(input.meetingLink || '', 500),
     description: clampString(input.description, LIMITS.notes),
     reminderMinutes: Math.max(0, Math.min(10080, Math.round(input.reminderMinutes))),
     accessLevel: input.accessLevel,
     status: input.status || 'Scheduled',
+    recurrence: input.recurrence || 'None',
+    eventChecklist: sanitizeEventChecklist(input.eventChecklist),
     assignments: cleanAssignments,
     documents: cleanDocuments,
     updatedAt: serverTimestamp(),
   };
 
+  if (typeof input.expectedAttendees === 'number' && Number.isFinite(input.expectedAttendees)) {
+    payload.expectedAttendees = Math.max(0, Math.min(100000, Math.round(input.expectedAttendees)));
+  }
+
   try {
     if (input.id) {
       await updateDoc(doc(db, 'calendarEvents', input.id), payload);
       await logActivity(actor, 'updated event', 'calendar', input.title, input.accessLevel === 'all' ? 'team' : 'management');
+      return input.id;
     } else {
-      await addDoc(collection(db, 'calendarEvents'), {
+      const ref = await addDoc(collection(db, 'calendarEvents'), {
         ...payload,
         createdBy: actor.uid,
         createdByName: clampString(actor.displayName, LIMITS.displayName),
@@ -749,10 +874,79 @@ export async function saveCalendarEvent(
         createdAt: serverTimestamp(),
       });
       await logActivity(actor, 'scheduled event', 'calendar', input.title, input.accessLevel === 'all' ? 'team' : 'management');
+      return ref.id;
     }
   } catch (error) {
     handleFirestoreError(error, input.id ? OperationType.UPDATE : OperationType.CREATE, 'calendarEvents');
   }
+}
+
+export async function updateEventChecklist(
+  actor: CurrentUserContext,
+  eventId: string,
+  eventTitle: string,
+  eventChecklist: EventChecklistItem[],
+): Promise<void> {
+  const clean = sanitizeEventChecklist(eventChecklist);
+  try {
+    await updateDoc(doc(db, 'calendarEvents', eventId), {
+      eventChecklist: clean,
+      updatedAt: serverTimestamp(),
+    });
+    const done = clean.filter((i) => i.done).length;
+    await logActivity(actor, `updated event checklist (${done}/${clean.length})`, 'calendar', eventTitle, 'team');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `calendarEvents/${eventId}`);
+  }
+}
+
+export async function updateEventStatus(
+  actor: CurrentUserContext,
+  eventId: string,
+  eventTitle: string,
+  status: EventStatus,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'calendarEvents', eventId), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+    await logActivity(actor, `marked event ${status.toLowerCase()}`, 'calendar', eventTitle, 'team');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `calendarEvents/${eventId}`);
+  }
+}
+
+export async function cloneNextRecurringEvent(
+  actor: CurrentUserContext,
+  evt: CalendarEvent,
+): Promise<string | void> {
+  if (!evt.recurrence || evt.recurrence === 'None') return;
+  const { nextStart, nextEnd } = getNextEventSpan(evt.date, evt.endDate, evt.recurrence);
+  const resetChecklist = (evt.eventChecklist || []).map((item, idx) => ({
+    id: sanitizeId(`${item.id}_${Date.now()}_${idx}`).slice(0, 64),
+    title: item.title,
+    done: false,
+  }));
+  return saveCalendarEvent(actor, {
+    title: evt.title,
+    category: evt.category,
+    date: nextStart,
+    endDate: nextEnd,
+    startTime: evt.startTime || '',
+    endTime: evt.endTime || '',
+    location: evt.location || '',
+    meetingLink: evt.meetingLink || '',
+    description: evt.description || '',
+    reminderMinutes: evt.reminderMinutes,
+    accessLevel: evt.accessLevel,
+    status: 'Scheduled',
+    recurrence: evt.recurrence,
+    expectedAttendees: evt.expectedAttendees,
+    eventChecklist: resetChecklist,
+    assignments: evt.assignments || [],
+    documents: [],
+  });
 }
 
 export async function updateEventDocuments(
@@ -942,6 +1136,138 @@ export async function deleteOfficeRecord(recordId: string): Promise<void> {
   }
 }
 
+export async function saveFinanceEntry(
+  actor: CurrentUserContext,
+  input: {
+    id?: string;
+    type: FinanceEntryType;
+    date: string;
+    title: string;
+    category: string;
+    amount: number;
+    currency: FinanceCurrency;
+    account: FinanceAccount;
+    counterparty: string;
+    reference: string;
+    notes: string;
+    status?: FinanceStatus;
+    receiptName?: string;
+    receiptUrl?: string;
+    receiptPath?: string;
+  },
+): Promise<void> {
+  const isMgmt = actor.role === 'Admin' || actor.role === 'Management';
+  const safeAmount = roundAmount(Math.max(0.01, Math.min(1000000000, input.amount)));
+  const resolvedStatus: FinanceStatus = isMgmt ? input.status || 'Recorded' : 'Pending';
+
+  const payload: Record<string, unknown> = {
+    type: input.type,
+    date: input.date,
+    title: clampString(input.title, LIMITS.financeTitle),
+    category: clampString(input.category, LIMITS.financeCategory),
+    amount: safeAmount,
+    currency: input.currency,
+    account: input.account,
+    counterparty: clampString(input.counterparty, LIMITS.financeCounterparty),
+    reference: clampString(input.reference, LIMITS.financeReference),
+    notes: clampString(input.notes, LIMITS.financeNotes),
+    status: resolvedStatus,
+    updatedAt: serverTimestamp(),
+  };
+  if (input.receiptName) payload.receiptName = clampString(input.receiptName, LIMITS.fileName);
+  if (input.receiptUrl) payload.receiptUrl = clampString(input.receiptUrl, LIMITS.url);
+  if (input.receiptPath) payload.receiptPath = clampString(input.receiptPath, LIMITS.filePath);
+
+  try {
+    if (input.id) {
+      await updateDoc(doc(db, 'financeEntries', input.id), payload);
+      await logActivity(actor, 'updated finance entry', 'accounting', input.title, 'management');
+    } else {
+      await addDoc(collection(db, 'financeEntries'), {
+        ...payload,
+        recordedBy: actor.uid,
+        recordedByName: clampString(actor.displayName, LIMITS.displayName) || 'Staff',
+        isSample: false,
+        createdAt: serverTimestamp(),
+      });
+      await logActivity(
+        actor,
+        input.type === 'Income' ? 'recorded income' : resolvedStatus === 'Pending' ? 'submitted expense claim' : 'recorded expense',
+        'accounting',
+        input.title,
+        'management',
+      );
+    }
+  } catch (error) {
+    handleFirestoreError(error, input.id ? OperationType.UPDATE : OperationType.CREATE, 'financeEntries');
+  }
+}
+
+export async function approveFinanceEntry(
+  actor: CurrentUserContext,
+  entryId: string,
+  title: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'financeEntries', entryId), {
+      status: 'Approved',
+      approvedBy: actor.uid,
+      approvedByName: clampString(actor.displayName, LIMITS.displayName) || 'Manager',
+      updatedAt: serverTimestamp(),
+    });
+    await logActivity(actor, 'approved finance entry', 'accounting', title, 'management');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `financeEntries/${entryId}`);
+  }
+}
+
+export async function voidFinanceEntry(
+  actor: CurrentUserContext,
+  entryId: string,
+  title: string,
+  voidReason: string,
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'financeEntries', entryId), {
+      status: 'Voided',
+      voidReason: clampString(voidReason, LIMITS.financeVoidReason) || 'Voided by management',
+      updatedAt: serverTimestamp(),
+    });
+    await logActivity(actor, 'voided finance entry', 'accounting', title, 'management');
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `financeEntries/${entryId}`);
+  }
+}
+
+export async function deleteFinanceEntry(entryId: string): Promise<void> {
+  try {
+    await deleteDoc(doc(db, 'financeEntries', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `financeEntries/${entryId}`);
+  }
+}
+
+export async function saveAccountingSettings(
+  actor: CurrentUserContext,
+  input: {
+    defaultCurrency: FinanceCurrency;
+    openingCashBalance: number;
+    openingBankBalance: number;
+  },
+): Promise<void> {
+  try {
+    await setDoc(doc(db, 'settings', 'accounting'), {
+      defaultCurrency: input.defaultCurrency,
+      openingCashBalance: roundAmount(Math.max(-1000000000, Math.min(1000000000, input.openingCashBalance))),
+      openingBankBalance: roundAmount(Math.max(-1000000000, Math.min(1000000000, input.openingBankBalance))),
+      updatedBy: actor.uid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'settings/accounting');
+  }
+}
+
 // Explicit Admin-triggered sample data loader (every document flagged isSample: true)
 export async function loadSampleDataToFirestore(admin: CurrentUserContext): Promise<void> {
   const sample = buildSampleDataset();
@@ -984,6 +1310,13 @@ export async function loadSampleDataToFirestore(admin: CurrentUserContext): Prom
       priority: t.priority,
       status: t.status,
       deadline: t.deadline,
+      ...(t.category ? { category: t.category } : {}),
+      ...(t.startDate ? { startDate: t.startDate } : {}),
+      ...(t.subtasks ? { subtasks: t.subtasks } : {}),
+      ...(t.blockedReason ? { blockedReason: t.blockedReason } : {}),
+      ...(t.recurrence ? { recurrence: t.recurrence } : {}),
+      ...(t.completedAt ? { completedAt: t.completedAt } : {}),
+      ...(typeof t.estimatedHours === 'number' ? { estimatedHours: t.estimatedHours } : {}),
       ...(t.evidenceName ? { evidenceName: t.evidenceName } : {}),
       isSample: true,
       createdAt: serverTimestamp(),
@@ -1028,12 +1361,21 @@ export async function loadSampleDataToFirestore(admin: CurrentUserContext): Prom
       title: e.title,
       category: e.category,
       date: e.date,
+      ...(e.endDate ? { endDate: e.endDate } : {}),
       startTime: e.startTime || '',
       endTime: e.endTime || '',
       location: e.location || '',
+      ...(e.meetingLink ? { meetingLink: e.meetingLink } : {}),
       description: e.description || '',
       reminderMinutes: e.reminderMinutes,
       accessLevel: e.accessLevel,
+      status: e.status || 'Scheduled',
+      ...(e.recurrence ? { recurrence: e.recurrence } : {}),
+      ...(typeof e.expectedAttendees === 'number' ? { expectedAttendees: e.expectedAttendees } : {}),
+      ...(e.eventChecklist ? { eventChecklist: e.eventChecklist } : {}),
+      ...(e.assignments ? { assignments: e.assignments } : {}),
+      ...(e.documents ? { documents: e.documents } : {}),
+      ...(e.completionReport ? { completionReport: e.completionReport } : {}),
       createdBy: admin.uid,
       createdByName: admin.displayName,
       isSample: true,
@@ -1089,6 +1431,30 @@ export async function loadSampleDataToFirestore(admin: CurrentUserContext): Prom
     });
   });
 
+  sample.financeEntries.forEach((fe) => {
+    batch.set(doc(db, 'financeEntries', fe.id), {
+      type: fe.type,
+      date: fe.date,
+      title: fe.title,
+      category: fe.category,
+      amount: fe.amount,
+      currency: fe.currency,
+      account: fe.account,
+      counterparty: fe.counterparty,
+      reference: fe.reference,
+      notes: fe.notes,
+      status: fe.status,
+      ...(fe.status === 'Approved'
+        ? { approvedBy: admin.uid, approvedByName: admin.displayName }
+        : {}),
+      recordedBy: admin.uid,
+      recordedByName: admin.displayName,
+      isSample: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  });
+
   try {
     await batch.commit();
   } catch (error) {
@@ -1107,6 +1473,7 @@ export async function clearSampleDataFromFirestore(): Promise<number> {
     'inventory',
     'records',
     'activities',
+    'financeEntries',
   ];
   let removed = 0;
   try {

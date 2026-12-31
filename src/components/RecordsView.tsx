@@ -5,7 +5,9 @@ import {
   READINESS_ITEMS,
   RECORD_CATEGORIES,
   type AccessLevel,
+  type AccountingSettings,
   type CurrentUserContext,
+  type FinanceEntry,
   type OfficeRecord,
   type ReadinessChecklist,
   type RecordCategory,
@@ -13,30 +15,50 @@ import {
 import { formatFriendlyFirebaseError, uploadOfficeFile } from '../lib/firebase';
 import { deleteOfficeRecord, saveOfficeRecord } from '../lib/workspaceData';
 import { formatFileSize, formatShortDate, todayISO } from '../lib/dateUtils';
+import { AccountingView } from './AccountingView';
 import { ConfirmDialog, Modal } from './ui/Modal';
 import { useToast } from './ui/Toast';
+
+type RecordsTab = 'documents' | 'accounting';
 
 interface RecordsViewProps {
   user: CurrentUserContext;
   records: OfficeRecord[];
+  financeEntries: FinanceEntry[];
+  accountingSettings: AccountingSettings;
+  initialTab?: RecordsTab;
   openCreateSignal: number;
+  openFinanceCreateSignal: number;
+  onAccountingSettingsChange: (next: AccountingSettings) => void;
   onPreviewMutate?: (updater: (prev: OfficeRecord[]) => OfficeRecord[]) => void;
+  onPreviewFinanceMutate?: (updater: (prev: FinanceEntry[]) => FinanceEntry[]) => void;
   onRefresh: () => void;
 }
 
 export function RecordsView({
   user,
   records,
+  financeEntries,
+  accountingSettings,
+  initialTab = 'documents',
   openCreateSignal,
+  openFinanceCreateSignal,
+  onAccountingSettingsChange,
   onPreviewMutate,
+  onPreviewFinanceMutate,
   onRefresh,
 }: RecordsViewProps) {
   const { showToast } = useToast();
   const isAdmin = user.role === 'Admin';
   const isManagement = user.role === 'Admin' || user.role === 'Management';
 
+  const [tab, setTab] = useState<RecordsTab>(initialTab);
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<RecordCategory | 'All'>('All');
+
+  useEffect(() => {
+    setTab(initialTab);
+  }, [initialTab]);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<OfficeRecord | null>(null);
@@ -56,9 +78,16 @@ export function RecordsView({
 
   useEffect(() => {
     if (openCreateSignal > 0) {
+      setTab('documents');
       openAdd();
     }
   }, [openCreateSignal]);
+
+  useEffect(() => {
+    if (openFinanceCreateSignal > 0) {
+      setTab('accounting');
+    }
+  }, [openFinanceCreateSignal]);
 
   const visibleRecords = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -277,6 +306,45 @@ export function RecordsView({
 
   return (
     <div className="space-y-5">
+      {/* Top-level Records / Accounting Switch */}
+      <div className="no-print flex items-center gap-1 rounded-lg bg-gray-200/70 p-1 w-fit">
+        <button
+          type="button"
+          onClick={() => setTab('documents')}
+          className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+            tab === 'documents' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          Documents
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('accounting')}
+          className={`rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap ${
+            tab === 'accounting' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
+          }`}
+        >
+          Accounting
+        </button>
+      </div>
+
+      {tab === 'accounting' ? (
+        <AccountingView
+          user={user}
+          entries={financeEntries}
+          settings={accountingSettings}
+          openCreateSignal={openFinanceCreateSignal}
+          onSettingsChange={onAccountingSettingsChange}
+          onPreviewEntriesMutate={onPreviewFinanceMutate}
+          onPreviewSaveRecord={
+            user.isPreviewMode && onPreviewMutate
+              ? (rec) => onPreviewMutate((prev) => [rec, ...prev])
+              : undefined
+          }
+          onRefresh={onRefresh}
+        />
+      ) : (
+        <>
       {/* Toolbar */}
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div className="relative w-full md:max-w-xs">
@@ -605,6 +673,8 @@ export function RecordsView({
         onCancel={() => setConfirmDelete(null)}
         busy={busy}
       />
+        </>
+      )}
     </div>
   );
 }

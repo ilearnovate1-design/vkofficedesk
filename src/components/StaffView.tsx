@@ -6,6 +6,8 @@ import {
   type AttendanceStatus,
   type CalendarEvent,
   type CurrentUserContext,
+  type FinanceCurrency,
+  type FinanceEntry,
   type InventoryItem,
   type OfficeRecord,
   type QrAttendanceToken,
@@ -43,6 +45,8 @@ interface StaffViewProps {
   events: CalendarEvent[];
   inventory: InventoryItem[];
   records: OfficeRecord[];
+  financeEntries: FinanceEntry[];
+  accountingCurrency: FinanceCurrency;
   activeQrToken: QrAttendanceToken | null;
   onQrTokenChange: (token: QrAttendanceToken | null) => void;
   initialTab?: StaffTab;
@@ -67,6 +71,8 @@ export function StaffView({
   events,
   inventory,
   records,
+  financeEntries,
+  accountingCurrency,
   activeQrToken,
   onQrTokenChange,
   initialTab = 'directory',
@@ -790,6 +796,8 @@ export function StaffView({
               weeklyReports={reports}
               inventory={inventory}
               records={records}
+              financeEntries={financeEntries}
+              accountingCurrency={accountingCurrency}
               onRefresh={onRefresh}
               onSaveSnapshotPreview={
                 user.isPreviewMode && onPreviewUpdate

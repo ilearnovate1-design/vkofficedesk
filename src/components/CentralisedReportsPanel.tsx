@@ -5,6 +5,8 @@ import {
   type AttendanceRecord,
   type CalendarEvent,
   type CurrentUserContext,
+  type FinanceCurrency,
+  type FinanceEntry,
   type InventoryItem,
   type OfficeRecord,
   type StaffDirectoryEntry,
@@ -19,6 +21,7 @@ import {
   todayISO,
   type ReportPeriod,
 } from '../lib/dateUtils';
+import { formatMoney, summarizeFinance } from '../lib/financeUtils';
 import { saveOfficeRecord } from '../lib/workspaceData';
 import { formatFriendlyFirebaseError } from '../lib/firebase';
 import { useToast } from './ui/Toast';
@@ -32,6 +35,8 @@ interface CentralisedReportsPanelProps {
   weeklyReports: WeeklyReport[];
   inventory: InventoryItem[];
   records: OfficeRecord[];
+  financeEntries: FinanceEntry[];
+  accountingCurrency: FinanceCurrency;
   onRefresh: () => void;
   onSaveSnapshotPreview?: (rec: OfficeRecord) => void;
 }
@@ -51,6 +56,8 @@ export function CentralisedReportsPanel({
   weeklyReports,
   inventory,
   records,
+  financeEntries,
+  accountingCurrency,
   onRefresh,
   onSaveSnapshotPreview,
 }: CentralisedReportsPanelProps) {
@@ -127,6 +134,11 @@ export function CentralisedReportsPanel({
       };
     });
 
+    const periodFinance = summarizeFinance(
+      financeEntries.filter((f) => inDateRange(f.date, range.start, range.end)),
+      accountingCurrency,
+    );
+
     return {
       taskStats,
       taskCompletionRate,
@@ -141,8 +153,9 @@ export function CentralisedReportsPanel({
       readyChecklists,
       repairAssets,
       staffBreakdown,
+      periodFinance,
     };
-  }, [directory, tasks, attendance, events, weeklyReports, inventory, records, range]);
+  }, [directory, tasks, attendance, events, weeklyReports, inventory, records, financeEntries, accountingCurrency, range]);
 
   const handleDownloadCsv = () => {
     const lines: string[] = [
@@ -173,6 +186,10 @@ export function CentralisedReportsPanel({
       `Inventory,Needs Repair / Out of Service,${summary.repairAssets.length}`,
       `Records,Documents Added in Period,${summary.periodRecords.length}`,
       `Records,Readiness Checklists Complete,${summary.readyChecklists}/${summary.checklistsCount}`,
+      `Accounting (${accountingCurrency}),Income,${summary.periodFinance.income}`,
+      `Accounting (${accountingCurrency}),Expenses,${summary.periodFinance.expense}`,
+      `Accounting (${accountingCurrency}),Net Cashflow,${summary.periodFinance.net}`,
+      `Accounting (${accountingCurrency}),Pending Approvals,${summary.periodFinance.pendingCount}`,
       '',
       'Staff Name,Position,Tasks Done,Tasks Total,Present/Remote Days,QR Verified Scans,Weekly Reports',
       ...summary.staffBreakdown.map((s) =>
@@ -210,6 +227,7 @@ export function CentralisedReportsPanel({
       `Events: ${summary.periodEvents.length} in period, ${summary.completedEvents.length} completed (${summary.eventAttendees} attendees).`,
       `Weekly reports: ${summary.periodWeeklyReports.length} submitted (${summary.reviewedReports} reviewed).`,
       `Inventory needing attention: ${summary.repairAssets.length}.`,
+      `Accounts (${accountingCurrency}): Income ${formatMoney(summary.periodFinance.income, accountingCurrency)}, Expenses ${formatMoney(summary.periodFinance.expense, accountingCurrency)}, Net ${formatMoney(summary.periodFinance.net, accountingCurrency, true)}.`,
     ].join(' ');
 
     try {
@@ -351,6 +369,40 @@ export function CentralisedReportsPanel({
             <p className="mt-0.5 text-xs text-gray-600 tabular-nums">
               {summary.reviewedReports} reviewed · {summary.repairAssets.length} repair flags
             </p>
+          </div>
+        </div>
+
+        {/* Financial Summary */}
+        <div className="rounded-lg border border-gray-200 bg-gray-50 px-4 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-xs font-semibold text-gray-700">
+              Financial summary ({accountingCurrency})
+            </p>
+            <div className="flex flex-wrap items-baseline gap-6 text-xs">
+              <span>
+                Income:{' '}
+                <strong className="font-mono text-sm text-blue-700 tabular-nums">
+                  {formatMoney(summary.periodFinance.income, accountingCurrency)}
+                </strong>
+              </span>
+              <span>
+                Expenses:{' '}
+                <strong className="font-mono text-sm text-orange-700 tabular-nums">
+                  {formatMoney(summary.periodFinance.expense, accountingCurrency)}
+                </strong>
+              </span>
+              <span>
+                Net:{' '}
+                <strong className={`font-mono text-sm tabular-nums ${summary.periodFinance.net >= 0 ? 'text-gray-900' : 'text-orange-700'}`}>
+                  {formatMoney(summary.periodFinance.net, accountingCurrency, true)}
+                </strong>
+              </span>
+              {summary.periodFinance.pendingCount > 0 && (
+                <span className="text-amber-800 tabular-nums">
+                  {summary.periodFinance.pendingCount} pending approval
+                </span>
+              )}
+            </div>
           </div>
         </div>
 

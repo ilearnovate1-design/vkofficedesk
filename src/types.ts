@@ -2,6 +2,15 @@ export type UserRole = 'Admin' | 'Management' | 'Staff';
 
 export type TaskStatus = 'Pending' | 'In Progress' | 'Completed' | 'Blocked';
 export type TaskPriority = 'Low' | 'Medium' | 'High';
+export type TaskCategory =
+  | 'Operations'
+  | 'Administration'
+  | 'Programmes'
+  | 'Communications'
+  | 'Facilities'
+  | 'Finance'
+  | 'General';
+export type TaskRecurrence = 'None' | 'Daily' | 'Weekly' | 'Monthly';
 
 export type AttendanceStatus = 'Present' | 'Absent' | 'Leave' | 'Remote';
 
@@ -34,6 +43,16 @@ export const RECORD_CATEGORIES: RecordCategory[] = [
 
 export const TASK_STATUSES: TaskStatus[] = ['Pending', 'In Progress', 'Completed', 'Blocked'];
 export const TASK_PRIORITIES: TaskPriority[] = ['Low', 'Medium', 'High'];
+export const TASK_CATEGORIES: TaskCategory[] = [
+  'Operations',
+  'Administration',
+  'Programmes',
+  'Communications',
+  'Facilities',
+  'Finance',
+  'General',
+];
+export const TASK_RECURRENCES: TaskRecurrence[] = ['None', 'Daily', 'Weekly', 'Monthly'];
 export const ATTENDANCE_STATUSES: AttendanceStatus[] = ['Present', 'Absent', 'Leave', 'Remote'];
 export const CALENDAR_CATEGORIES: CalendarCategory[] = ['Meeting', 'Deadline', 'Programme', 'Office Event'];
 export const INVENTORY_CONDITIONS: InventoryCondition[] = ['Good', 'Fair', 'Needs Repair', 'Out of Service'];
@@ -48,8 +67,10 @@ export const INVENTORY_CATEGORIES: string[] = [
 
 export type AttendanceVerificationMethod = 'QR Scan' | 'Manual' | 'Admin Correction';
 export type EventStatus = 'Scheduled' | 'Completed' | 'Cancelled';
+export type EventRecurrence = 'None' | 'Daily' | 'Weekly' | 'Monthly';
 
 export const EVENT_STATUSES: EventStatus[] = ['Scheduled', 'Completed', 'Cancelled'];
+export const EVENT_RECURRENCES: EventRecurrence[] = ['None', 'Daily', 'Weekly', 'Monthly'];
 
 // Mirrors firebase-blueprint.json validation limits verbatim
 export const LIMITS = {
@@ -63,6 +84,10 @@ export const LIMITS = {
   taskDescription: 1200,
   taskDeliverables: 600,
   taskUpdateNote: 800,
+  taskBlockedReason: 300,
+  subtaskTitle: 120,
+  maxSubtasks: 12,
+  maxEstimatedHours: 500,
   notes: 800,
   attendanceNotes: 400,
   reportLong: 1500,
@@ -82,7 +107,60 @@ export const LIMITS = {
   qrCodeLabel: 60,
   maxEventAssignments: 10,
   maxEventDocuments: 10,
+  maxEventChecklist: 12,
+  eventChecklistTitle: 120,
+  financeTitle: 140,
+  financeCategory: 60,
+  financeCounterparty: 120,
+  financeReference: 80,
+  financeNotes: 600,
+  financeVoidReason: 300,
 } as const;
+
+export type FinanceEntryType = 'Income' | 'Expense';
+export type FinanceStatus = 'Recorded' | 'Pending' | 'Approved' | 'Voided';
+export type FinanceAccount = 'Cash / Petty Cash' | 'Bank Transfer' | 'Card / POS' | 'Mobile Money';
+export type FinanceCurrency = 'NGN' | 'USD' | 'GBP' | 'EUR';
+
+export const FINANCE_TYPES: FinanceEntryType[] = ['Expense', 'Income'];
+export const FINANCE_STATUSES: FinanceStatus[] = ['Recorded', 'Pending', 'Approved', 'Voided'];
+export const FINANCE_ACCOUNTS: FinanceAccount[] = [
+  'Cash / Petty Cash',
+  'Bank Transfer',
+  'Card / POS',
+  'Mobile Money',
+];
+export const FINANCE_CURRENCIES: FinanceCurrency[] = ['NGN', 'USD', 'GBP', 'EUR'];
+
+export const CURRENCY_SYMBOLS: Record<FinanceCurrency, string> = {
+  NGN: '₦',
+  USD: '$',
+  GBP: '£',
+  EUR: '€',
+};
+
+export const INCOME_CATEGORIES: string[] = [
+  'Coworking & Desk Fees',
+  'Event & Space Booking',
+  'Training & Programme Fees',
+  'Grant / Sponsorship',
+  'Sales & Services',
+  'Petty Cash Top-up',
+  'Other Income',
+];
+
+export const EXPENSE_CATEGORIES: string[] = [
+  'Utilities & Power',
+  'Internet & Comms',
+  'Office Supplies',
+  'Repairs & Maintenance',
+  'Transport & Logistics',
+  'Refreshments & Catering',
+  'Programme Costs',
+  'Cleaning & Security',
+  'Vendor Services',
+  'Other Expense',
+];
 
 export const ID_PATTERN = /^[a-zA-Z0-9_-]+$/;
 export const DATE_PATTERN = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
@@ -124,6 +202,12 @@ export interface StaffPrivateInfo {
   updatedAt?: TimestampLike | string | null;
 }
 
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
 export interface TaskItem {
   id: string;
   title: string;
@@ -136,6 +220,13 @@ export interface TaskItem {
   priority: TaskPriority;
   status: TaskStatus;
   deadline: string;
+  category?: TaskCategory;
+  startDate?: string;
+  subtasks?: TaskSubtask[];
+  blockedReason?: string;
+  recurrence?: TaskRecurrence;
+  completedAt?: string;
+  estimatedHours?: number;
   evidenceName?: string;
   evidenceUrl?: string;
   isSample: boolean;
@@ -224,18 +315,29 @@ export interface EventCompletionReport {
   submittedAt: string;
 }
 
+export interface EventChecklistItem {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
 export interface CalendarEvent {
   id: string;
   title: string;
   category: CalendarCategory;
   date: string;
+  endDate?: string;
   startTime?: string;
   endTime?: string;
   location?: string;
+  meetingLink?: string;
   description?: string;
   reminderMinutes: number;
   accessLevel: 'all' | 'management';
   status?: EventStatus;
+  recurrence?: EventRecurrence;
+  expectedAttendees?: number;
+  eventChecklist?: EventChecklistItem[];
   assignments?: EventAssignment[];
   documents?: EventDocument[];
   completionReport?: EventCompletionReport;
@@ -315,12 +417,46 @@ export interface OfficeRecord {
   updatedAt?: TimestampLike | string | null;
 }
 
+export interface FinanceEntry {
+  id: string;
+  type: FinanceEntryType;
+  date: string;
+  title: string;
+  category: string;
+  amount: number;
+  currency: FinanceCurrency;
+  account: FinanceAccount;
+  counterparty: string;
+  reference: string;
+  notes: string;
+  status: FinanceStatus;
+  receiptName?: string;
+  receiptUrl?: string;
+  receiptPath?: string;
+  voidReason?: string;
+  approvedBy?: string;
+  approvedByName?: string;
+  recordedBy: string;
+  recordedByName: string;
+  isSample: boolean;
+  createdAt?: TimestampLike | string | null;
+  updatedAt?: TimestampLike | string | null;
+}
+
+export interface AccountingSettings {
+  defaultCurrency: FinanceCurrency;
+  openingCashBalance: number;
+  openingBankBalance: number;
+  updatedBy?: string;
+  updatedAt?: TimestampLike | string | null;
+}
+
 export interface ActivityEntry {
   id: string;
   actorId: string;
   actorName: string;
   action: string;
-  section: 'tasks' | 'staff' | 'calendar' | 'inventory' | 'records';
+  section: 'tasks' | 'staff' | 'calendar' | 'inventory' | 'records' | 'accounting';
   targetTitle: string;
   visibility: 'team' | 'management';
   isSample: boolean;
